@@ -304,6 +304,18 @@ select {
   text-align: left;
 }
 
+.article-prose .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.5rem 0;
+  margin: 1.5rem 0;
+}
+
+.article-prose .katex {
+  font-size: 1.05em;
+  text-rendering: auto;
+}
+
 mark {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
   color: inherit;

@@ -5,7 +5,18 @@ export const markdownSanitizeSchema = {
   attributes: {
     ...defaultSchema.attributes,
     a: [...(defaultSchema.attributes?.a ?? []), ["className"]],
-    code: [...(defaultSchema.attributes?.code ?? []), ["className"]],
+    code: [
+      ...(defaultSchema.attributes?.code ?? []),
+      ["className", /^language-./, "math-inline", "math-display"],
+    ],
+    div: [
+      ...(defaultSchema.attributes?.div ?? []),
+      ["className", "math", "math-display"],
+    ],
+    span: [
+      ...(defaultSchema.attributes?.span ?? []),
+      ["className", "math", "math-inline"],
+    ],
   },
   protocols: {
     ...defaultSchema.protocols,

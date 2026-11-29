@@ -87,7 +87,9 @@ function mapArticle(row: ArticleRow): PublicArticle {
       description: row.category.description,
       sortOrder: row.category.sort_order,
     },
-    tags: row.article_tags ? row.article_tags.map(({ tag }) => tag).filter(Boolean) : [],
+    tags: row.article_tags
+      ? row.article_tags.map(({ tag }) => tag).filter(Boolean)
+      : [],
     coverImageUrl: row.cover_image_url ?? "/demo/ai-search.svg",
     coverImageAlt: row.cover_image_alt ?? "Topicora article cover",
     coverImageCaption: row.cover_image_caption ?? "",
@@ -153,65 +155,64 @@ async function executeGetPublishedArticles(options: {
   tagSlug?: string;
 }): Promise<ArticleList> {
   const { page, pageSize, categorySlug, tagSlug } = options;
-  const fallback = filterDemo(categorySlug, tagSlug);
   const supabase = getPublicSupabase();
   if (!supabase) {
+    const fallback = filterDemo(categorySlug, tagSlug);
     return {
       articles: fallback.slice((page - 1) * pageSize, page * pageSize),
       total: fallback.length,
     };
   }
 
-  try {
-    let categoryId: string | undefined;
-    if (categorySlug) {
-      const { data } = await supabase
-        .from("categories")
-        .select("id")
-        .eq("slug", categorySlug)
-        .maybeSingle();
-      categoryId = data?.id;
-      if (!categoryId) return { articles: [], total: 0 };
-    }
-
-    let taggedArticleIds: string[] | undefined;
-    if (tagSlug) {
-      const { data: tag } = await supabase
-        .from("tags")
-        .select("id")
-        .eq("slug", tagSlug)
-        .maybeSingle();
-      if (!tag) return { articles: [], total: 0 };
-      const { data: links } = await supabase
-        .from("article_tags")
-        .select("article_id")
-        .eq("tag_id", tag.id);
-      taggedArticleIds = links?.map((link) => link.article_id) ?? [];
-      if (!taggedArticleIds.length) return { articles: [], total: 0 };
-    }
-
-    let query = supabase
-      .from("articles")
-      .select(articleCardSelect, { count: "exact" })
-      .eq("status", "published")
-      .lte("published_at", new Date().toISOString())
-      .order("published_at", { ascending: false })
-      .range((page - 1) * pageSize, page * pageSize - 1);
-    if (categoryId) query = query.eq("category_id", categoryId);
-    if (taggedArticleIds) query = query.in("id", taggedArticleIds);
-
-    const { data, count, error } = await query;
-    if (error || !data) throw error;
-    return {
-      articles: (data as unknown as ArticleRow[]).map(mapArticle),
-      total: count ?? 0,
-    };
-  } catch {
-    return {
-      articles: fallback.slice((page - 1) * pageSize, page * pageSize),
-      total: fallback.length,
-    };
+  // Once Supabase is configured, errors are thrown rather than replaced with
+  // demo content: unstable_cache does not cache a throw, and ISR keeps serving
+  // the last good page instead of publishing demo stories in production.
+  let categoryId: string | undefined;
+  if (categorySlug) {
+    const { data, error } = await supabase
+      .from("categories")
+      .select("id")
+      .eq("slug", categorySlug)
+      .maybeSingle();
+    if (error) throw error;
+    categoryId = data?.id;
+    if (!categoryId) return { articles: [], total: 0 };
   }
+
+  let taggedArticleIds: string[] | undefined;
+  if (tagSlug) {
+    const { data: tag, error: tagError } = await supabase
+      .from("tags")
+      .select("id")
+      .eq("slug", tagSlug)
+      .maybeSingle();
+    if (tagError) throw tagError;
+    if (!tag) return { articles: [], total: 0 };
+    const { data: links, error: linksError } = await supabase
+      .from("article_tags")
+      .select("article_id")
+      .eq("tag_id", tag.id);
+    if (linksError) throw linksError;
+    taggedArticleIds = links?.map((link) => link.article_id) ?? [];
+    if (!taggedArticleIds.length) return { articles: [], total: 0 };
+  }
+
+  let query = supabase
+    .from("articles")
+    .select(articleCardSelect, { count: "exact" })
+    .eq("status", "published")
+    .lte("published_at", new Date().toISOString())
+    .order("published_at", { ascending: false })
+    .range((page - 1) * pageSize, page * pageSize - 1);
+  if (categoryId) query = query.eq("category_id", categoryId);
+  if (taggedArticleIds) query = query.in("id", taggedArticleIds);
+
+  const { data, count, error } = await query;
+  if (error) throw error;
+  return {
+    articles: ((data ?? []) as unknown as ArticleRow[]).map(mapArticle),
+    total: count ?? 0,
+  };
 }
 
 export async function getPublishedArticles(
@@ -246,23 +247,21 @@ export async function getPublishedArticles(
 export const getArticleBySlug = cache(async (slug: string) => {
   const cachedFetch = unstable_cache(
     async (s: string) => {
-      const fallback = demoArticles.find((article) => article.slug === s);
       const supabase = getPublicSupabase();
-      if (!supabase) return fallback ? asPublicArticle(fallback) : null;
-
-      try {
-        const { data, error } = await supabase
-          .from("articles")
-          .select(articleDetailSelect)
-          .eq("slug", s)
-          .eq("status", "published")
-          .lte("published_at", new Date().toISOString())
-          .maybeSingle();
-        if (error) throw error;
-        return data ? mapArticle(data as unknown as ArticleRow) : null;
-      } catch {
+      if (!supabase) {
+        const fallback = demoArticles.find((article) => article.slug === s);
         return fallback ? asPublicArticle(fallback) : null;
       }
+
+      const { data, error } = await supabase
+        .from("articles")
+        .select(articleDetailSelect)
+        .eq("slug", s)
+        .eq("status", "published")
+        .lte("published_at", new Date().toISOString())
+        .maybeSingle();
+      if (error) throw error;
+      return data ? mapArticle(data as unknown as ArticleRow) : null;
     },
     ["article-detail-by-slug"],
     { revalidate: 300, tags: ["articles", `article-${slug}`] },
@@ -275,10 +274,11 @@ export const getAllCategories = unstable_cache(
   async (): Promise<DemoCategory[]> => {
     const supabase = getPublicSupabase();
     if (!supabase) return demoCategories;
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("categories")
       .select("id,name,slug,description,sort_order")
       .order("sort_order");
+    if (error) throw error;
     return data?.length
       ? data.map((item) => ({
           id: item.id,
@@ -297,10 +297,11 @@ export const getAllTags = unstable_cache(
   async (): Promise<DemoTag[]> => {
     const supabase = getPublicSupabase();
     if (!supabase) return demoTags;
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("tags")
       .select("id,name,slug")
       .order("name");
+    if (error) throw error;
     return data?.length ? data : demoTags;
   },
   ["public-all-tags"],
@@ -367,6 +368,8 @@ export async function searchPublishedArticles(
         rank: Number(row.rank),
       }));
     }
+    // Never answer a live-site search with demo stories (their links 404).
+    return [];
   }
 
   const terms = normalized.toLowerCase().split(/\s+/).filter(Boolean);

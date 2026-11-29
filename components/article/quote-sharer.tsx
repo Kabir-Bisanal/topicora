@@ -63,15 +63,15 @@ export function QuoteSharer({
         const rect = range.getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0) {
           setSelectedText(text);
-          // Position toolbar centered right above the selection
+          // The toolbar is position: fixed, so use viewport coordinates
+          // (no scroll offsets). Center it above the selection, or below it
+          // when the selection is too close to the top of the viewport.
           const left = Math.max(
             80,
-            Math.min(
-              window.innerWidth - 80,
-              rect.left + rect.width / 2 + window.scrollX
-            )
+            Math.min(window.innerWidth - 80, rect.left + rect.width / 2),
           );
-          const top = rect.top + window.scrollY - 46;
+          const above = rect.top - 46;
+          const top = above >= 72 ? above : rect.bottom + 10;
           setToolbarPos({ top, left });
         }
       } catch {
@@ -83,13 +83,19 @@ export function QuoteSharer({
       setTimeout(handleSelection, 20);
     };
 
+    // A fixed toolbar would drift away from the text on scroll, so hide it.
+    const handleScroll = () => setToolbarPos(null);
+
     document.addEventListener("mouseup", handleMouseUp);
     document.addEventListener("keyup", handleSelection);
+    window.addEventListener("scroll", handleScroll, { passive: true });
 
     // Listen to custom trigger event from ShareControls button
     const handleOpenCustom = () => {
       const currentSel = window.getSelection()?.toString().trim();
-      setActiveQuote(currentSel && currentSel.length > 10 ? currentSel : defaultQuote);
+      setActiveQuote(
+        currentSel && currentSel.length > 10 ? currentSel : defaultQuote,
+      );
       setIsModalOpen(true);
       setToolbarPos(null);
     };
@@ -99,9 +105,20 @@ export function QuoteSharer({
     return () => {
       document.removeEventListener("mouseup", handleMouseUp);
       document.removeEventListener("keyup", handleSelection);
+      window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("topicora:open-quote-card", handleOpenCustom);
     };
   }, [defaultQuote]);
+
+  // Close the modal with Escape
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsModalOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [isModalOpen]);
 
   // Open modal with selected text
   const openModalWithQuote = (quoteToUse: string) => {
@@ -114,7 +131,11 @@ export function QuoteSharer({
   const copySelectionText = async () => {
     if (!selectedText) return;
     const formatted = `"${selectedText}"\n\n— ${authorName}, ${articleTitle}\n${url}`;
-    await navigator.clipboard.writeText(formatted);
+    try {
+      await navigator.clipboard.writeText(formatted);
+    } catch {
+      return; // Clipboard unavailable or permission denied
+    }
     setCopiedText(true);
     setTimeout(() => {
       setCopiedText(false);
@@ -233,7 +254,7 @@ export function QuoteSharer({
 
     // Word wrapping
     const maxTextWidth = width - 140;
-    const words = quote.split(" ");
+    const words = quote.split(/\s+/).filter(Boolean);
     let line = "";
     const lines: string[] = [];
 
@@ -288,10 +309,23 @@ export function QuoteSharer({
     // Footer Right: Domain
     ctx.font = "600 14px system-ui, -apple-system, sans-serif";
     ctx.fillStyle = c.accent;
-    const domain = "topicora.kabirbisanal.com";
+    let domain = "topicora.kabirbisanal.com";
+    try {
+      domain = new URL(url).host;
+    } catch {
+      // keep default
+    }
     const domainWidth = ctx.measureText(domain).width;
     ctx.fillText(domain, width - 64 - domainWidth, footerY + 48);
-  }, [activeQuote, defaultQuote, theme, categoryName, authorName, articleTitle]);
+  }, [
+    activeQuote,
+    defaultQuote,
+    theme,
+    categoryName,
+    authorName,
+    articleTitle,
+    url,
+  ]);
 
   useEffect(() => {
     if (isModalOpen) {
@@ -317,25 +351,26 @@ export function QuoteSharer({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
+    setIsGenerating(true);
     try {
-      setIsGenerating(true);
-      canvas.toBlob(async (blob) => {
-        if (!blob) return;
-        try {
-          await navigator.clipboard.write([
-            new ClipboardItem({ "image/png": blob }),
-          ]);
-          setCopiedImage(true);
-          setTimeout(() => setCopiedImage(false), 2000);
-        } catch {
-          // Fallback to downloading if clipboard image write fails
-          downloadImage();
-        } finally {
-          setIsGenerating(false);
-        }
-      });
+      // Pass a Promise to ClipboardItem synchronously, inside the click
+      // handler: Safari rejects clipboard writes started from a later callback.
+      const blob = new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob(
+          (result) =>
+            result ? resolve(result) : reject(new Error("Empty canvas")),
+          "image/png",
+        ),
+      );
+      await navigator.clipboard.write([
+        new ClipboardItem({ "image/png": blob }),
+      ]);
+      setCopiedImage(true);
+      setTimeout(() => setCopiedImage(false), 2000);
     } catch {
+      // Clipboard images unsupported or denied: download instead
       downloadImage();
+    } finally {
       setIsGenerating(false);
     }
   };
@@ -345,23 +380,23 @@ export function QuoteSharer({
       {/* Floating Selection Toolbar */}
       {toolbarPos ? (
         <div
-          className="fixed z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border/80 bg-surface/95 px-2 py-1 shadow-xl backdrop-blur-md transition-all duration-150 animate-in fade-in zoom-in-95"
+          className="border-border/80 bg-surface/95 animate-in fade-in zoom-in-95 fixed z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border px-2 py-1 shadow-xl backdrop-blur-md transition-all duration-150"
           style={{ top: `${toolbarPos.top}px`, left: `${toolbarPos.left}px` }}
           role="toolbar"
           aria-label="Selection options"
         >
           <button
             type="button"
-            className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold text-foreground hover:bg-muted hover:text-accent transition-colors"
+            className="text-foreground hover:bg-muted hover:text-accent flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition-colors"
             onClick={() => openModalWithQuote(selectedText)}
           >
             <Sparkles size={14} className="text-accent" />
             <span>Quote card</span>
           </button>
-          <div className="h-4 w-px bg-border" />
+          <div className="bg-border h-4 w-px" />
           <button
             type="button"
-            className="flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            className="text-muted-foreground hover:bg-muted hover:text-foreground flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium transition-colors"
             onClick={copySelectionText}
             title="Copy quote with citation"
           >
@@ -378,26 +413,32 @@ export function QuoteSharer({
       {/* Quote Card Creator Modal */}
       {isModalOpen ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="animate-in fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm duration-200"
           onClick={() => setIsModalOpen(false)}
         >
           <div
-            className="relative w-full max-w-2xl rounded-2xl border border-border bg-surface p-6 shadow-2xl animate-in zoom-in-95 duration-200 sm:p-7"
+            className="border-border bg-surface animate-in zoom-in-95 relative w-full max-w-2xl rounded-2xl border p-6 shadow-2xl duration-200 sm:p-7"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="quote-card-title"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
             <div className="flex items-center justify-between pb-4">
               <div className="flex items-center gap-2">
-                <span className="flex size-7 items-center justify-center rounded-lg bg-accent/15 text-accent">
+                <span className="bg-accent/15 text-accent flex size-7 items-center justify-center rounded-lg">
                   <Sparkles size={16} />
                 </span>
-                <h3 className="font-serif text-lg font-bold">
+                <h3
+                  id="quote-card-title"
+                  className="font-serif text-lg font-bold"
+                >
                   Editorial Quote Card
                 </h3>
               </div>
               <button
                 type="button"
-                className="button-ghost size-9 p-0 text-muted-foreground hover:text-foreground"
+                className="button-ghost text-muted-foreground hover:text-foreground size-9 p-0"
                 onClick={() => setIsModalOpen(false)}
                 aria-label="Close quote card modal"
               >
@@ -409,7 +450,7 @@ export function QuoteSharer({
             <div className="mb-4">
               <label
                 htmlFor="quote-text"
-                className="mb-1.5 block text-xs font-bold text-muted-foreground uppercase tracking-wider"
+                className="text-muted-foreground mb-1.5 block text-xs font-bold tracking-wider uppercase"
               >
                 Quote Text
               </label>
@@ -418,14 +459,14 @@ export function QuoteSharer({
                 rows={3}
                 value={activeQuote}
                 onChange={(e) => setActiveQuote(e.target.value)}
-                className="w-full rounded-xl border border-border bg-background p-3 text-sm focus:border-accent focus:outline-none"
+                className="border-border bg-background focus:border-accent w-full rounded-xl border p-3 text-sm focus:outline-none"
                 placeholder="Type or refine your quote..."
               />
             </div>
 
             {/* Theme Selector */}
             <div className="mb-5 flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider mr-1">
+              <span className="text-muted-foreground mr-1 text-xs font-bold tracking-wider uppercase">
                 Style:
               </span>
               <button
@@ -433,8 +474,8 @@ export function QuoteSharer({
                 onClick={() => setTheme("forest")}
                 className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
                   theme === "forest"
-                    ? "bg-[#1c3831] text-white ring-2 ring-accent shadow-sm"
-                    : "border border-border bg-background text-muted-foreground hover:text-foreground"
+                    ? "ring-accent bg-[#1c3831] text-white shadow-sm ring-2"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground border"
                 }`}
               >
                 Forest Sage
@@ -444,8 +485,8 @@ export function QuoteSharer({
                 onClick={() => setTheme("paper")}
                 className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
                   theme === "paper"
-                    ? "bg-[#f8f5ee] text-[#191919] ring-2 ring-accent shadow-sm border border-[#dcd7cb]"
-                    : "border border-border bg-background text-muted-foreground hover:text-foreground"
+                    ? "ring-accent border border-[#dcd7cb] bg-[#f8f5ee] text-[#191919] shadow-sm ring-2"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground border"
                 }`}
               >
                 Warm Paper
@@ -455,8 +496,8 @@ export function QuoteSharer({
                 onClick={() => setTheme("midnight")}
                 className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
                   theme === "midnight"
-                    ? "bg-[#131514] text-[#f4f1e9] ring-2 ring-accent shadow-sm"
-                    : "border border-border bg-background text-muted-foreground hover:text-foreground"
+                    ? "ring-accent bg-[#131514] text-[#f4f1e9] shadow-sm ring-2"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground border"
                 }`}
               >
                 Midnight
@@ -464,10 +505,10 @@ export function QuoteSharer({
             </div>
 
             {/* Canvas Preview Container */}
-            <div className="overflow-hidden rounded-xl border border-border bg-background shadow-inner">
+            <div className="border-border bg-background overflow-hidden rounded-xl border shadow-inner">
               <canvas
                 ref={canvasRef}
-                className="w-full h-auto block aspect-[16/9]"
+                className="block aspect-[16/9] h-auto w-full"
               />
             </div>
 

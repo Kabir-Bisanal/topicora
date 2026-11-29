@@ -8,7 +8,11 @@ export function ShareControls({ title, url }: { title: string; url: string }) {
   const encodedUrl = encodeURIComponent(url);
   const encodedTitle = encodeURIComponent(title);
   const copy = async () => {
-    await navigator.clipboard.writeText(url);
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      return; // Clipboard unavailable or permission denied
+    }
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1800);
   };

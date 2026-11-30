@@ -308,6 +308,35 @@ export const getAllTags = unstable_cache(
   { revalidate: 3600, tags: ["tags"] },
 );
 
+/** Published article count per category slug. */
+export const getCategoryArticleCounts = unstable_cache(
+  async (): Promise<Record<string, number>> => {
+    const supabase = getPublicSupabase();
+    const counts: Record<string, number> = {};
+    if (!supabase) {
+      for (const article of demoArticles)
+        counts[article.category.slug] =
+          (counts[article.category.slug] ?? 0) + 1;
+      return counts;
+    }
+    const { data, error } = await supabase
+      .from("articles")
+      .select("category:categories!articles_category_id_fkey(slug)")
+      .eq("status", "published")
+      .lte("published_at", new Date().toISOString());
+    if (error) throw error;
+    for (const row of (data ?? []) as unknown as {
+      category: { slug: string } | null;
+    }[]) {
+      const slug = row.category?.slug;
+      if (slug) counts[slug] = (counts[slug] ?? 0) + 1;
+    }
+    return counts;
+  },
+  ["public-category-article-counts"],
+  { revalidate: 300, tags: ["articles", "categories"] },
+);
+
 export async function getFeaturedArticle() {
   const { articles } = await getPublishedArticles({ pageSize: 12 });
   return articles.find((article) => article.isFeatured) ?? articles[0] ?? null;

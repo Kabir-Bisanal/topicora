@@ -21,7 +21,7 @@ import {
 } from "@/lib/db/articles";
 import { extractTableOfContents } from "@/lib/markdown/toc";
 import { absoluteUrl, articleMetadata } from "@/lib/seo/metadata";
-import { formatDate } from "@/lib/utils/date";
+import { formatDate, isDifferentDay } from "@/lib/utils/date";
 
 export const revalidate = 300;
 export const dynamicParams = true;
@@ -150,7 +150,7 @@ export default async function ArticlePage({
               <time dateTime={article.publishedAt}>
                 {formatDate(article.publishedAt)}
               </time>
-              {article.updatedAt !== article.publishedAt ? (
+              {isDifferentDay(article.updatedAt, article.publishedAt) ? (
                 <>
                   <span aria-hidden="true">·</span>
                   <span>Updated {formatDate(article.updatedAt)}</span>
@@ -258,7 +258,7 @@ export default async function ArticlePage({
             </h2>
             <div className="mt-8 grid gap-8 md:grid-cols-3">
               {related.map((item) => (
-                <ArticleCard article={item} key={item.id} />
+                <ArticleCard article={item} headingLevel={3} key={item.id} />
               ))}
             </div>
           </Container>

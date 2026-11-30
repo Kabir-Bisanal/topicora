@@ -64,7 +64,7 @@ export function SiteHeader({ categories }: { categories: DemoCategory[] }) {
           />
         </Link>
         <nav
-          className="hidden items-center gap-5 lg:flex"
+          className="hidden items-center gap-5 whitespace-nowrap xl:flex"
           aria-label="Primary navigation"
         >
           <Link
@@ -91,7 +91,7 @@ export function SiteHeader({ categories }: { categories: DemoCategory[] }) {
           <Search aria-hidden="true" size={19} />
         </Link>
         <ThemeToggle />
-        <details className="group relative lg:hidden" ref={detailsRef}>
+        <details className="group relative xl:hidden" ref={detailsRef}>
           <summary
             className="button-ghost size-11 list-none p-0"
             aria-label="Open navigation menu"
